@@ -31,9 +31,8 @@ makepkg -si
 ```
 
 If you already have the built `.pkg.tar.zst` file, install it with
-`sudo pacman -U ./dog-companion-0.1.0-1-x86_64.pkg.tar.zst`. Launch **Dog Companion**
-from Plasma’s app menu. Install `pyside6` if you want the graphical settings
-window.
+`sudo pacman -U ./dog-companion-0.1.0-2-x86_64.pkg.tar.zst`. Launch **Dog Companion**
+from Plasma’s app menu. The package pulls in `pyside6` for the graphical settings window.
 
 ## Build and run
 
