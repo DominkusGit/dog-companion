@@ -1,6 +1,6 @@
 pkgname=dog-companion
 pkgver=0.1.0
-pkgrel=2
+pkgrel=3
 pkgdesc='Pixel-art desktop dog for KDE Plasma on Wayland'
 arch=('x86_64')
 url='https://github.com/DominkusGit/dog-companion'
@@ -8,9 +8,9 @@ license=('MIT')
 depends=('dbus' 'glibc' 'libgcc' 'pyside6')
 makedepends=('pkgconf' 'rust')
 options=('!debug')
-_commit=820389bf1c54f0b83049fed9039f069b72704879
-source=("$pkgname-$pkgver.tar.gz::https://codeload.github.com/DominkusGit/dog-companion/tar.gz/$_commit")
-sha256sums=('6a90b800c9b302b6a21c56f4d1a161ddbfddf654a9b044289b673dd6f60ba9f1')
+_commit=98b7f43163d2963d20dd52f4c07fb8d864a74a9a
+source=("$pkgname-$pkgver-$_commit.tar.gz::https://codeload.github.com/DominkusGit/dog-companion/tar.gz/$_commit")
+sha256sums=('644fc002ee3c89bafb6756dbc42018f8f974ec7ba0e1f0f6fe5e0d04c5e0e1e6')
 
 prepare() {
   cd "$pkgname-$_commit"
