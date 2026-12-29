@@ -20,6 +20,21 @@ for KDE Plasma on Wayland.
 - **Let him nap.** He settles down after about a minute without attention or music.
 - **Keep an eye on resources.** Optional CPU and RAM alerts appear beside him.
 
+## Install on Arch Linux
+
+With `base-devel` and Git installed, build and install the native package.
+
+```sh
+git clone https://github.com/DominkusGit/dog-companion.git
+cd dog-companion/packaging/arch
+makepkg -si
+```
+
+If you already have the built `.pkg.tar.zst` file, install it with
+`sudo pacman -U ./dog-companion-0.1.0-1-x86_64.pkg.tar.zst`. Launch **Dog Companion**
+from Plasma’s app menu. Install `pyside6` if you want the graphical settings
+window.
+
 ## Build and run
 
 You’ll need Rust, a C toolchain, `pkg-config`, and D-Bus development files
