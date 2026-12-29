@@ -134,6 +134,27 @@ pub fn bundled() -> Pack {
     ]
 }
 
+pub fn portrait() -> Frame {
+    let mut dog = DogArt::new();
+    for (y, row) in dog.0.as_chunks_mut::<BOX>().0.iter_mut().enumerate() {
+        for (x, pixel) in row.iter_mut().enumerate() {
+            let dx = x as i32 * 2 - (BOX as i32 - 1);
+            let dy = y as i32 * 2 - (BOX as i32 - 1);
+            let distance = dx * dx + dy * dy;
+            if distance <= 92 * 92 {
+                *pixel = if distance > 86 * 86 {
+                    [141, 99, 69, 255]
+                } else {
+                    [252, 216, 163, 255]
+                };
+            }
+        }
+    }
+    dog.collar(18, 33);
+    dog.head(14, 14, 0, Expression::Alert);
+    dog.0
+}
+
 fn sleep_frames() -> Vec<Frame> {
     bundled_frames(24, sleep_frame)
 }

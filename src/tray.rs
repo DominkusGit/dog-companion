@@ -157,7 +157,7 @@ fn item_reply(
                 ("Title".into(), property("Dog Companion".to_owned())),
                 ("Status".into(), property("Active".to_owned())),
                 ("WindowId".into(), property(0u32)),
-                ("IconName".into(), property(ICON_NAME.to_owned())),
+                ("IconName".into(), property(String::new())),
                 ("IconPixmap".into(), property(pixmap.to_vec())),
                 ("ItemIsMenu".into(), property(true)),
                 ("Menu".into(), property(Path::from(MENU))),
@@ -174,8 +174,7 @@ fn item_reply(
 }
 
 pub fn icon() -> (i32, i32, Vec<u8>) {
-    let pack = crate::sprites::bundled();
-    let frame = &pack[crate::sprites::IDLE][0];
+    let frame = crate::sprites::portrait();
     let size = crate::sprites::BOX;
     let data = frame
         .iter()
