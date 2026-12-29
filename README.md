@@ -36,10 +36,10 @@ from Plasma’s app menu. The package pulls in `pyside6` for the graphical setti
 
 ## Build and run
 
-You’ll need Rust, a C toolchain, `pkg-config`, and D-Bus development files
-(`dbus` on Arch Linux, `libdbus-1-dev` on Debian or Ubuntu, or `dbus-devel`
-on Fedora). Run these commands from the repository root in a Plasma Wayland
-session.
+You’ll need Rust, a C toolchain, `pkg-config`, and development files for Pango,
+Cairo, GLib, and D-Bus. The D-Bus package is `dbus` on Arch Linux,
+`libdbus-1-dev` on Debian or Ubuntu, or `dbus-devel` on Fedora. Run these
+commands from the repository root in a Plasma Wayland session.
 
 ```sh
 cargo build --release --locked
@@ -54,7 +54,8 @@ settings window requires Python 3 and PySide6 (available as `pyside6` on Arch).
 Run `./package.sh` to build a Linux archive and an unpacked installer under
 `target/` by default. From the repository root, run the installer with
 `./target/dog-companion/install.sh`, then launch **Dog Companion** from Plasma’s
-app menu. The installed binary needs the system D-Bus runtime libraries.
+app menu. The installed binary needs the D-Bus, Pango, Cairo, and GLib runtime
+libraries. Bubble text uses installed fonts for Unicode glyphs.
 
 ## Customize your dog
 

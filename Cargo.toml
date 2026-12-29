@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 dbus = "0.9"
-font8x8 = "0.3"
+pangocairo = "0.21"
 png = "0.18"
 rustix = { version = "1", features = ["event", "fs"] }
 wayland-client = "0.31"

@@ -6,7 +6,7 @@ mod sprites;
 mod tray;
 
 use clicks::{Clicks, Reaction};
-use font8x8::{BASIC_FONTS, GREEK_FONTS, LATIN_FONTS, UnicodeFonts};
+use pangocairo::{cairo, pango};
 use reactions::{DIZZY_TIME, DogFrames, HARD_THROW, Impact, Music, Pose, bubble_motion, hop_shape};
 use rustix::{
     event::{PollFd, PollFlags, poll},
@@ -596,7 +596,7 @@ impl Surface {
     ) -> io::Result<()> {
         let mut pixels = vec![[0; 4]; WIDTH * HEIGHT];
         if let Some((message, elapsed, floating)) = message {
-            draw_bubble(&mut pixels, message, elapsed, floating);
+            draw_bubble(&mut pixels, message, elapsed, floating)?;
         }
         let region = self.compositor.create_region(queue, ());
         let position = &state.movement.position;
@@ -684,10 +684,48 @@ impl Surface {
     }
 }
 
-fn draw_bubble(pixels: &mut [Pixel], message: &str, elapsed: Duration, floating: bool) {
+fn draw_bubble(
+    pixels: &mut [Pixel],
+    message: &str,
+    elapsed: Duration,
+    floating: bool,
+) -> io::Result<()> {
     const INK: Pixel = [51, 34, 41, 255];
     const PAPER: Pixel = [255, 246, 222, 255];
     const PADDING: usize = 6;
+    const TEXT_WIDTH: usize = WIDTH - 2 * PADDING;
+    const TEXT_HEIGHT: usize = 19;
+    let text =
+        cairo::ImageSurface::create(cairo::Format::Rgb24, TEXT_WIDTH as i32, TEXT_HEIGHT as i32)
+            .map_err(io::Error::other)?;
+    let context = cairo::Context::new(&text).map_err(io::Error::other)?;
+    let layout = pangocairo::functions::create_layout(&context);
+    let mut font = pango::FontDescription::from_string("Monospace Bold");
+    font.set_absolute_size(13.0 * f64::from(pango::SCALE));
+    layout.set_font_description(Some(&font));
+    layout.set_single_paragraph_mode(true);
+    layout.set_text(message);
+    let (ink, logical) = layout.pixel_extents();
+    let text_left = ink.x().min(logical.x());
+    let text_right = (ink.x() + ink.width()).max(logical.x() + logical.width());
+    let text_width = (text_right - text_left) as usize;
+    let visible_width = text_width.min(TEXT_WIDTH);
+    let offset = scroll_offset(text_width - visible_width, elapsed);
+    let set_color = |[r, g, b, _]: Pixel| {
+        context.set_source_rgb(
+            f64::from(r) / 255.0,
+            f64::from(g) / 255.0,
+            f64::from(b) / 255.0,
+        );
+    };
+    set_color(PAPER);
+    context.paint().map_err(io::Error::other)?;
+    set_color(INK);
+    let text_y = (TEXT_HEIGHT as f64 - f64::from(ink.height())) / 2.0 - f64::from(ink.y());
+    context.move_to(-f64::from(text_left) - offset as f64, text_y.round());
+    pangocairo::functions::show_layout(&context, &layout);
+    context.status().map_err(io::Error::other)?;
+
     let (shift, drop, opacity) = if floating {
         bubble_motion(message, elapsed)
     } else {
@@ -699,11 +737,9 @@ fn draw_bubble(pixels: &mut [Pixel], message: &str, elapsed: Duration, floating:
             pixels[(y + drop) * WIDTH + x] = color;
         }
     };
-    let text_width = message.chars().count() * 8;
-    let visible_width = text_width.min(WIDTH - 2 * PADDING);
     let length = visible_width + 2 * PADDING;
     let left = WIDTH - length;
-    let tail = (WIDTH - 40).max(left + 3);
+    let tail = (left + 3).clamp(WIDTH - 40, WIDTH - 11);
     for y in 0..23 {
         for x in 0..length {
             if (y == 0 || y == 22) && (x == 0 || x == length - 1) {
@@ -727,25 +763,22 @@ fn draw_bubble(pixels: &mut [Pixel], message: &str, elapsed: Duration, floating:
             put(tail + x, 21 + y, color);
         }
     }
-    let offset = scroll_offset(text_width - visible_width, elapsed);
-    let first = offset / 8;
-    let last = (offset + visible_width).div_ceil(8);
-    for (index, ch) in message.chars().enumerate().take(last).skip(first) {
-        let glyph = (ch == '♪')
-            .then_some([16, 48, 80, 16, 16, 28, 12, 0])
-            .or_else(|| BASIC_FONTS.get(ch))
-            .or_else(|| LATIN_FONTS.get(ch))
-            .or_else(|| GREEK_FONTS.get(ch))
-            .unwrap_or_else(|| BASIC_FONTS.get('?').unwrap());
-        for (y, row) in glyph.into_iter().enumerate() {
-            for x in 0..8 {
-                let column = index * 8 + x;
-                if (offset..offset + visible_width).contains(&column) && row & (1 << x) != 0 {
-                    put(left + PADDING + column - offset, 7 + y, INK);
-                }
+    let stride = text.stride() as usize;
+    text.with_data(|data| {
+        for (y, row) in data.chunks_exact(stride).enumerate() {
+            for (x, &rgb) in row
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .take(visible_width)
+                .enumerate()
+            {
+                let [_, r, g, b] = u32::from_ne_bytes(rgb).to_be_bytes();
+                put(left + PADDING + x, y + 2, [r, g, b, 255]);
             }
         }
-    }
+    })
+    .map_err(io::Error::other)
 }
 
 fn scroll_offset(overflow: usize, elapsed: Duration) -> usize {
@@ -953,13 +986,13 @@ mod tests {
 
     #[test]
     fn long_bubble_scrolls_and_clips_text() {
-        let title = "À long track title that needs to scroll";
+        let title = "Zażółć gęślą jaźń — długi tytuł do przewinięcia";
         let mut start = vec![[0; 4]; WIDTH * HEIGHT];
         let mut scrolled = start.clone();
-        draw_bubble(&mut start, title, Duration::ZERO, false);
-        draw_bubble(&mut scrolled, title, Duration::from_secs(2), false);
+        draw_bubble(&mut start, title, Duration::ZERO, false).unwrap();
+        draw_bubble(&mut scrolled, title, Duration::from_secs(2), false).unwrap();
         assert_ne!(start, scrolled);
-        for y in 7..15 {
+        for y in 2..21 {
             assert_eq!(start[y * WIDTH], scrolled[y * WIDTH]);
             assert_eq!(start[(y + 1) * WIDTH - 1], scrolled[(y + 1) * WIDTH - 1]);
         }
@@ -969,6 +1002,32 @@ mod tests {
         assert_eq!(scroll_offset(16, seconds(3)), 16);
         assert_eq!(scroll_offset(16, seconds(4)), 0);
         assert_eq!(scroll_offset(0, seconds(10)), 0);
+    }
+
+    #[test]
+    fn bubble_renders_polish_letters() {
+        let render = |text| {
+            let mut pixels = vec![[0; 4]; WIDTH * HEIGHT];
+            draw_bubble(&mut pixels, text, Duration::ZERO, false).unwrap();
+            pixels
+        };
+        let question_mark = render("?");
+        for (letter, base) in [
+            ("ą", "a"),
+            ("ć", "c"),
+            ("ę", "e"),
+            ("ł", "l"),
+            ("ń", "n"),
+            ("ó", "o"),
+            ("ś", "s"),
+            ("ź", "z"),
+            ("ż", "z"),
+        ] {
+            let rendered = render(letter);
+            assert_ne!(rendered, question_mark, "{letter}");
+            assert_ne!(rendered, render(base), "{letter}");
+        }
+        assert_eq!(render("ó"), render("o\u{301}"));
     }
 }
 

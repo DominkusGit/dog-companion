@@ -66,7 +66,7 @@ Dog Companion is a Rust desktop pet for **KDE Plasma on Wayland**. Other desktop
 
 ## Build, test, and troubleshoot
 
-Install Rust with edition 2024 support, a C toolchain, pkg-config, and D-Bus development files. The Settings dialog needs Python 3 and PySide6.
+Install Rust with edition 2024 support, a C toolchain, pkg-config, and D-Bus, Pango, Cairo, and GLib development files. Bubble text uses installed fonts for Unicode glyphs. The Settings dialog needs Python 3 and PySide6.
 
 ```sh
 cargo fmt --check
