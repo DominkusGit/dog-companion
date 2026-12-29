@@ -1,6 +1,6 @@
 pkgname=dog-companion
-pkgver=0.1.0
-pkgrel=4
+pkgver=${DOG_COMPANION_PKGVER:?Run ./package.sh from the repository}
+pkgrel=1
 pkgdesc='Pixel-art desktop dog for KDE Plasma on Wayland'
 arch=('x86_64')
 url='https://github.com/DominkusGit/dog-companion'
@@ -8,28 +8,20 @@ license=('MIT')
 depends=('cairo' 'dbus' 'glib2' 'glibc' 'libgcc' 'pango' 'pyside6' 'ttf-dejavu')
 makedepends=('pkgconf' 'rust')
 options=('!debug')
-_commit=c8b1288b30807a2c1ae312d09388b60748cad44d
-source=("$pkgname-$pkgver-$_commit.tar.gz::https://codeload.github.com/DominkusGit/dog-companion/tar.gz/$_commit")
-sha256sums=('9b46996729971021638fd8bf5ec1489abf869e3301dc431b9f7a8cdc164cc692')
-
-prepare() {
-  cd "$pkgname-$_commit"
-  cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
-}
 
 build() {
-  cd "$pkgname-$_commit"
-  cargo build --frozen --release --target-dir target
+  cd "$DOG_COMPANION_SOURCE"
+  cargo build --locked --release --target-dir "$DOG_COMPANION_TARGET"
 }
 
 check() {
-  cd "$pkgname-$_commit"
-  cargo test --frozen --target-dir target
+  cd "$DOG_COMPANION_SOURCE"
+  cargo test --locked --target-dir "$DOG_COMPANION_TARGET"
 }
 
 package() {
-  cd "$pkgname-$_commit"
-  install -Dm755 target/release/dog-companion "$pkgdir/usr/bin/dog-companion"
+  cd "$DOG_COMPANION_SOURCE"
+  install -Dm755 "$DOG_COMPANION_TARGET/release/dog-companion" "$pkgdir/usr/bin/dog-companion"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 packaging/dog-companion.png \
     "$pkgdir/usr/share/icons/hicolor/96x96/apps/dog-companion.png"

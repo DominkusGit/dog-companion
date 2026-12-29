@@ -15,24 +15,14 @@ for KDE Plasma on Wayland.
 - **Pet him.** Left-click for a reaction or click a few times quickly for zoomies.
 - **Move him.** Drag him anywhere. Turn on **Gravity** in the tray to drop or
   toss him and watch him bounce.
+- **Climb windows.** On KWin, he climbs the active window on his monitor and
+  stays on top while it’s active. Leave at least 130 logical pixels above the window.
+  Drop his paws near its top edge to keep him there until you drag him away
+  or switch windows. With gravity enabled, he can also land on it during a fall.
 - **Play music.** He dances with MPRIS-compatible players and can show the
   song title when playback starts, resumes, or changes tracks.
 - **Let him nap.** He settles down after about a minute without attention or music.
 - **Keep an eye on resources.** Optional CPU and RAM alerts appear beside him.
-
-## Install on Arch Linux
-
-With `base-devel` and Git installed, build and install the native package.
-
-```sh
-git clone https://github.com/DominkusGit/dog-companion.git
-cd dog-companion/packaging/arch
-makepkg -si
-```
-
-If you already have the built `.pkg.tar.zst` file, install it with
-`sudo pacman -U ./dog-companion-0.1.0-4-x86_64.pkg.tar.zst`. Launch **Dog Companion**
-from Plasma’s app menu. The package pulls in `pyside6` for the graphical settings window.
 
 ## Build and run
 
@@ -49,13 +39,21 @@ cargo build --release --locked
 Open **Dog Companion** in the system tray for settings or to exit. The graphical
 settings window requires Python 3 and PySide6 (available as `pyside6` on Arch).
 
-### Install for your account
+### Install on Arch Linux
 
-Run `./package.sh` to build a Linux archive and an unpacked installer under
-`target/` by default. From the repository root, run the installer with
-`./target/dog-companion/install.sh`, then launch **Dog Companion** from Plasma’s
-app menu. The installed binary needs the D-Bus, Pango, Cairo, and GLib runtime
-libraries. Bubble text uses installed fonts for Unicode glyphs.
+On Arch Linux, run `./package.sh` as a regular user with `base-devel` and the
+dependencies listed in `packaging/arch/PKGBUILD` installed. It builds and tests
+the current checkout, then writes a native package to `target/` by default.
+The package version comes from `Cargo.toml`. After changing it, run
+`cargo check` to refresh `Cargo.lock`. Bump `pkgrel` in the PKGBUILD when
+releasing an update at the same version.
+
+```sh
+./package.sh
+sudo pacman -U target/dog-companion-0.2.0-1-x86_64.pkg.tar.zst
+```
+
+Launch **Dog Companion** from Plasma’s app menu. Bubble text uses installed fonts for Unicode glyphs.
 
 ## Customize your dog
 
@@ -69,6 +67,8 @@ PNGs numbered consecutively from `000.png`. Use matching canvas dimensions.
 Frames are fitted into a 96 × 96 logical-pixel box, centered horizontally,
 aligned at the bottom, and played at 8 FPS. The pet animation plays once.
 Optional right-facing `walk/` frames are mirrored for leftward movement.
+Optional right-facing `climb/` frames play as the dog scales a window and
+mirror for leftward climbs. By default, climbing rotates the walk cycle 90° upward.
 Without `walk/`, the app uses the idle frames. Without `sleep/`, it uses the
 bundled nap. An invalid pack falls back to the bundled dog and logs the path.
 

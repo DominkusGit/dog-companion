@@ -13,8 +13,8 @@ Dog Companion is a Rust desktop pet for **KDE Plasma on Wayland**. Other desktop
 | `src/monitor.rs` | MPRIS playback polling, Linux resource sampling, and alert state |
 | `src/tray.rs` | KDE StatusNotifierItem and D-Bus menu, including actions and checkmarks |
 | `src/settings.rs` and `src/settings.py` | Preferences, Rust-to-Qt dialog protocol, sprite validation, and autostart |
-| `packaging/arch/PKGBUILD` | Native Arch x86_64 package built from a checksum-pinned GitHub source archive |
-| `package.sh` and `packaging/install.sh` | Legacy Linux archive and per-user installer |
+| `packaging/arch/PKGBUILD` | Native Arch x86_64 package built from the current checkout |
+| `package.sh` and `packaging/install.sh` | Arch build script and legacy per-user installer |
 
 ## Process and event loop
 
@@ -24,6 +24,8 @@ Dog Companion is a Rust desktop pet for **KDE Plasma on Wayland**. Other desktop
 - The loop flushes Wayland requests and polls the Wayland socket until the next deadline. Flight steps are scheduled at roughly 16 ms. Active visual effects redraw at 32 ms, walking at 62 ms, and ordinary frames at 125 ms. The loop limits outstanding animation buffers to three. Avoid unconditional redraws or blocking D-Bus calls in the main loop.
 
 ## Wayland surface and input
+
+- `src/windows.rs` loads a temporary KWin script from `src/windows.js` for the process lifetime. It reports the active window’s output, ID, and geometry over session D-Bus. Movement matches the Wayland output name before climbing or landing. Custom packs use idle frames for sitting.
 
 - The compositor selects an output for an all-edges-anchored, transparent parent layer surface on the `Top` layer. The parent uses exclusive zone **0** and requests no keyboard input. This lets Plasma reserve panel space and configure a smaller usable area, including if its panel starts after the dog. Using zone `-1` makes the dog ignore panel reservations.
 - The dog and its effects are drawn on a small synchronized child subsurface. The parent stays fixed, so pointer coordinates stay in one space while the child moves. The child has an empty input region. Each redraw builds a sparse parent input region from visible dog pixels, with alpha at least 64. Transparent areas, bubbles, and particles pass clicks through.
@@ -37,16 +39,16 @@ Dog Companion is a Rust desktop pet for **KDE Plasma on Wayland**. Other desktop
 - A left press records the pointer-to-dog offset and interrupts any flight. Motion over four logical pixels becomes a drag. A release without a drag can register a pet. Other buttons do not move or exit the dog. Exit is a tray action.
 - A throw uses the recent pointer velocity from Wayland event timestamps, allowing for timestamp wrap. Samples or releases more than 100 ms apart discard momentum. Launch speed is capped at 2,400 logical pixels per second. Gravity must be enabled to start flight. Switching it on with the dog raised starts a drop immediately unless it is being dragged.
 - Flight integrates in steps of at most 1/240 second and caps catch-up at 100 ms. Gravity is 1,400 logical pixels per second squared. The side walls and floor reflect velocity with coefficients of 0.65 and 0.44 respectively. The ceiling clamps upward motion. Air drag and stronger ground friction slow horizontal movement. The flight ends once it has settled on the floor. A throw at or above the hard-throw threshold or with at least three bounces can trigger landing dizziness.
-- `State::animation` selects in this order: drag/flight using an idle base sprite, active pet reaction, pause or landing-dizzy idle pose, dance during playback, sleep after roughly 60 seconds of inactivity, then walk or idle. Movement and playback reset inactivity. Walking by itself does not. A click on a sleeping dog uses the wake reaction recorded at press time.
+- `State::animation` selects in this order: drag/flight using an idle base sprite, active pet reaction, pause or landing-dizzy idle pose, climb, dance during playback, sleep after roughly 60 seconds of inactivity, then sit, walk or idle. Movement and playback reset inactivity. Walking by itself does not. A click on a sleeping dog uses the wake reaction recorded at press time.
 - `Clicks` uses weighted hearts, wiggle, wag, and bark reactions for ordinary clicks. Clicks within 360 ms form a combo. Clicks three through six trigger zoomies, click seven triggers dizziness, and later clicks in the burst leave that reaction alone. Reaction visuals describe lift, shake, stretch, temporary flip, bubble, and particles.
 
 ## Sprites and rendering effects
 
-- A `Pack` is five frame lists indexed by `IDLE`, `DANCE`, `PET`, `WALK`, and `SLEEP`. Frames are 96 × 96 straight RGBA. The 144 × 130 child canvas leaves room for bubbles and effects. `DOG_X` and `DOG_Y` place the sprite box at the lower right.
+- A `Pack` is seven frame lists indexed by `IDLE`, `DANCE`, `PET`, `WALK`, `SLEEP`, `CLIMB`, and `SIT`. Frames are 96 × 96 straight RGBA. The 144 × 130 child canvas leaves room for bubbles and effects. `DOG_X` and `DOG_Y` place the sprite box at the lower right.
 - Bundled art is procedural pixel art. `DogArt` draws on a two-pixel grid, with some details at single-pixel resolution. The head, ears, coat markings, brown eyes, and collar are shared by several poses. `walking_legs` phases the legs to keep a paw planted as the dog walks. Bundled cycles use a common authored baseline at row 92, then shift the entire cycle down by four pixels. Keep authored jump heights relative to that baseline.
-- Custom packs require consecutive numbered transparent PNGs from `000.png` in `idle/`, `dance/`, and `pet/`. Missing `walk/` uses the custom idle frames. Missing `sleep/` uses the bundled nap. A directory that exists but has invalid or missing frames reports an error. Decoding bounds memory use and fits frames into the box while preserving aspect ratio, centering horizontally and aligning to the bottom. Consistent canvas sizes and trim across frames help feet stay in place.
+- Custom packs require consecutive numbered transparent PNGs from `000.png` in `idle/`, `dance/`, and `pet/`. Missing `walk/` uses the custom idle frames. Missing `climb/` rotates the walk cycle upward. Missing `sleep/` uses the bundled nap. A directory that exists but has invalid or missing frames reports an error. Decoding bounds memory use and fits frames into the box while preserving aspect ratio, centering horizontally and aligning to the bottom. Consistent canvas sizes and trim across frames help feet stay in place.
 - `Pose` applies flip, scale around the floor, lift, lean, and shake to sprite pixels. `DogFrames` keeps the current output and can blend from a snapshot for 220 ms on wake, dance transitions, and landing. `Impact` drives landing squash, fast-fall stretch, dust, and up to 2.5 seconds of landing dizziness. Keep effects separate from the source frames so custom packs continue to work.
-- Bubble priority is resource alert, click text, short music reaction, song title, then sleep. `draw_bubble` uses bitmap text and scrolls overlong labels. `Pose::draw_cues` adds hearts, sparkles, dust, sweat, and stars separately. The tray portrait is drawn by `sprites::portrait` and sent as a StatusNotifier pixmap, separate from the packaged app-menu PNG.
+- Bubble priority is resource alert, click text, short music reaction, song title, then sleep. `draw_bubble` uses Pango and Cairo and scrolls overlong labels. `Pose::draw_cues` adds hearts, sparkles, dust, sweat, and stars separately. The tray portrait is drawn by `sprites::portrait` and sent as a StatusNotifier pixmap, separate from the packaged app-menu PNG.
 
 ## Media and resource monitoring
 
@@ -88,7 +90,5 @@ Unit tests exercise floor changes, physics and facing, click combos, animation p
 ## Packaging and updates
 
 - The public repo is [DominkusGit/dog-companion](https://github.com/DominkusGit/dog-companion). Check the destination branch and current head before publishing. Some local workspace copies are separate from GitHub history. Preserve the upstream README and MIT license.
-- From the GitHub checkout, run `makepkg -si` in `packaging/arch` as a regular user with Arch's `base-devel` installed. Use plain `makepkg` to build without installing. The package can also be installed or upgraded with `sudo pacman -U ./dog-companion-<version>-<release>-x86_64.pkg.tar.zst`.
-- The Arch recipe fetches Cargo dependencies with `--locked`, then builds and tests with `--frozen`. Runtime dependencies include Cairo, D-Bus, GLib, glibc, libgcc, Pango, PySide6, and DejaVu fonts. The package installs `/usr/bin/dog-companion`, a desktop entry, the app icon, and the MIT license. Keep system installation inside the package and leave user settings outside it.
-- Changing Rust or Python source in a checkout does not change the pinned Arch build. Publish the source commit first or make it available in the GitHub repository, update `_commit` and the archive SHA-256, and bump `pkgrel` for packaging changes within the same `pkgver`. The archive filename includes the commit to avoid reusing stale downloads. Rebuild, confirm the package file list and dependency metadata, and keep the README filename example current. The archive used by the recipe must contain `LICENSE`.
-- The legacy `./package.sh` produces an archive under `target/` by default. Its installer copies the binary to `~/.local/bin` and the desktop entry and icon under `$XDG_DATA_HOME` or `~/.local/share`. When migrating to pacman, stale per-user launchers and binaries can shadow the packaged ones. Verify the system install before removing old files, preserve configuration, and refresh Plasma's application cache if needed.
+- Run `./package.sh` as a regular user with Arch’s `base-devel` and the PKGBUILD dependencies installed. It builds and tests the current checkout with `--locked` and writes the package to `target/` by default.
+- For a new version, update Cargo.toml, run `cargo check`, reset `pkgrel` to 1, and update the README install example. For a packaging revision, increment `pkgrel`. Verify the package contents and dependencies with `pacman -Qlp` and `pacman -Qip`.

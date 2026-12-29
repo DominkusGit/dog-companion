@@ -12,16 +12,18 @@ pub const DOG_X: usize = WIDTH - BOX;
 pub const DOG_Y: usize = HEIGHT - BOX;
 pub type Pixel = [u8; 4];
 pub type Frame = Vec<Pixel>;
-pub type Pack = [Vec<Frame>; 5];
+pub type Pack = [Vec<Frame>; 7];
 pub const IDLE: usize = 0;
 pub const DANCE: usize = 1;
 pub const PET: usize = 2;
 pub const WALK: usize = 3;
 pub const SLEEP: usize = 4;
+pub const CLIMB: usize = 5;
+pub const SIT: usize = 6;
 
 pub fn load(path: &Path) -> Result<Pack, String> {
     let mut pack = Pack::default();
-    for (name, animation) in ["idle", "dance", "pet", "walk", "sleep"]
+    for (name, animation) in ["idle", "dance", "pet", "walk", "sleep", "climb"]
         .into_iter()
         .zip(&mut pack)
     {
@@ -29,7 +31,7 @@ pub fn load(path: &Path) -> Result<Pack, String> {
         let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(error)
-                if matches!(name, "walk" | "sleep")
+                if matches!(name, "walk" | "sleep" | "climb")
                     && error.kind() == std::io::ErrorKind::NotFound =>
             {
                 continue;
@@ -75,6 +77,10 @@ pub fn load(path: &Path) -> Result<Pack, String> {
     if pack[SLEEP].is_empty() {
         pack[SLEEP] = sleep_frames();
     }
+    if pack[CLIMB].is_empty() {
+        pack[CLIMB] = rotated_walk(&pack[WALK]);
+    }
+    pack[SIT] = pack[IDLE].clone();
     Ok(pack)
 }
 
@@ -124,13 +130,32 @@ fn decode(path: &Path) -> Result<Frame, Box<dyn Error>> {
     Ok(frame)
 }
 
+fn rotated_walk(walk: &[Frame]) -> Vec<Frame> {
+    // Turn the right-facing walk upward. The renderer mirrors it for the other edge.
+    walk.iter()
+        .map(|frame| {
+            let mut rotated = vec![[0; 4]; BOX * BOX];
+            for (y, row) in frame.chunks_exact(BOX).enumerate() {
+                for (x, &pixel) in row.iter().enumerate() {
+                    rotated[(BOX - 1 - x) * BOX + y] = pixel;
+                }
+            }
+            rotated
+        })
+        .collect()
+}
+
 pub fn bundled() -> Pack {
+    let walk = bundled_frames(8, walk_frame);
+    let climb = rotated_walk(&walk);
     [
         bundled_frames(24, idle_frame),
         bundled_frames(16, dance_frame),
         bundled_frames(8, pet_frame),
-        bundled_frames(8, walk_frame),
+        walk,
         sleep_frames(),
+        climb,
+        bundled_frames(24, sit_frame),
     ]
 }
 
@@ -455,6 +480,26 @@ fn idle_frame(phase: usize) -> Frame {
     dog.0
 }
 
+fn sit_frame(phase: usize) -> Frame {
+    let mut dog = DogArt::new();
+    let perk = usize::from((12..19).contains(&phase));
+    dog.tail(35 + phase / 8, 41);
+    dog.paw(31, 32, 45, RUST);
+    dog.body(13, 27, 21, 17);
+    dog.rounded(10, 35, 13, 11, INK);
+    dog.rounded(11, 36, 11, 9, COAT);
+    dog.paw(16, 40, 46, TAN);
+    dog.paw(26, 32, 46, TAN);
+    dog.collar(21, 29);
+    let face = if phase == 20 {
+        Expression::Closed
+    } else {
+        Expression::Alert
+    };
+    dog.head(16, 12 - perk, perk, face);
+    dog.0
+}
+
 fn dance_frame(phase: usize) -> Frame {
     let mut dog = DogArt::new();
     let lift = [0, 0, 3, 6, 4, 2, 0, 0, 0, 2, 5, 7, 4, 1, 0, 0][phase];
@@ -539,6 +584,17 @@ mod tests {
     }
 
     #[test]
+    fn climbing_rotates_each_walk_frame_upward() {
+        let pack = bundled();
+        assert_eq!(pack[CLIMB].len(), pack[WALK].len());
+        for (walk, climb) in pack[WALK].iter().zip(&pack[CLIMB]) {
+            for (y, row) in climb.chunks_exact(BOX).enumerate() {
+                assert_eq!(row[BOX - 1], walk[BOX * BOX - 1 - y]);
+            }
+        }
+    }
+
+    #[test]
     fn valid_and_invalid_pack() {
         let root = std::env::temp_dir().join(format!("dog-companion-test-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
@@ -565,9 +621,14 @@ mod tests {
         assert_eq!(pack[DANCE][0][0], [0; 4]);
         assert_eq!(pack[WALK], pack[IDLE]);
         assert_eq!(pack[SLEEP], sleep_frames());
+        assert_eq!(pack[CLIMB], rotated_walk(&pack[WALK]));
         fs::create_dir(root.join("walk")).unwrap();
         fs::copy(root.join("dance/000.png"), root.join("walk/000.png")).unwrap();
         assert_eq!(load(&root).unwrap()[WALK], pack[DANCE]);
+        assert_eq!(load(&root).unwrap()[CLIMB], rotated_walk(&pack[DANCE]));
+        fs::create_dir(root.join("climb")).unwrap();
+        fs::copy(root.join("pet/000.png"), root.join("climb/000.png")).unwrap();
+        assert_eq!(load(&root).unwrap()[CLIMB], pack[PET]);
         fs::create_dir(root.join("sleep")).unwrap();
         fs::copy(root.join("idle/000.png"), root.join("sleep/000.png")).unwrap();
         assert_eq!(load(&root).unwrap()[SLEEP], pack[IDLE]);

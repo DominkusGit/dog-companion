@@ -4,6 +4,7 @@ mod reactions;
 mod settings;
 mod sprites;
 mod tray;
+mod windows;
 
 use clicks::{Clicks, Reaction};
 use pangocairo::{cairo, pango};
@@ -13,7 +14,7 @@ use rustix::{
     fs::{MemfdFlags, memfd_create},
 };
 use settings::Settings;
-use sprites::{BOX, DANCE, DOG_X, HEIGHT, IDLE, PET, Pack, Pixel, SLEEP, WALK, WIDTH};
+use sprites::{BOX, CLIMB, DANCE, DOG_X, HEIGHT, IDLE, PET, Pack, Pixel, SIT, SLEEP, WALK, WIDTH};
 use std::{
     error::Error,
     fs::File,
@@ -21,6 +22,7 @@ use std::{
     os::fd::AsFd,
     path::Path,
     process::Child,
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 use tray::Action;
@@ -28,7 +30,7 @@ use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
-        wl_buffer, wl_compositor, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
+        wl_buffer, wl_compositor, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
         wl_subcompositor, wl_subsurface, wl_surface,
     },
 };
@@ -70,7 +72,33 @@ struct Movement {
     facing_left: bool,
     gravity: bool,
     flight: Option<Flight>,
+    ledge: Option<Ledge>,
+    perch: Option<Perch>,
     impact: Impact,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Ledge {
+    left: i32,
+    right: i32,
+    y: i32,
+}
+
+impl Ledge {
+    fn climb_x(self, rightward: bool, y: i32, limit: i32) -> i32 {
+        // Keep the paws on the edge, then move onto the sill.
+        let overhang = (y - self.y).clamp(0, BOX as i32);
+        if rightward {
+            (self.left - overhang).max(0)
+        } else {
+            (self.right + overhang).min(limit)
+        }
+    }
+}
+
+enum Perch {
+    Climbing,
+    Sitting { offset: i32 },
 }
 
 struct Drag {
@@ -150,6 +178,7 @@ impl Movement {
             }
             drag.moved |= (x - drag.pointer.0).hypot(y - drag.pointer.1) >= DRAG_THRESHOLD;
             if drag.moved {
+                self.perch = None;
                 let next_x = ((x - drag.offset.0).round() as i32).clamp(0, self.limits.x);
                 if next_x != self.position.x {
                     self.facing_left = next_x < self.position.x;
@@ -172,7 +201,14 @@ impl Movement {
             } else {
                 (0.0, 0.0)
             };
-            self.start_flight(now, vx, vy);
+            if let Some(edge) = self.ledge
+                && (edge.left..=edge.right).contains(&self.position.x)
+                && self.position.y.abs_diff(edge.y) <= 16
+            {
+                self.sit(edge);
+            } else {
+                self.start_flight(now, vx, vy);
+            }
         }
         !drag.moved
     }
@@ -190,10 +226,13 @@ impl Movement {
     }
 
     fn start_flight(&mut self, now: Instant, vx: f64, vy: f64) {
-        if self.gravity
-            && self.drag.is_none()
-            && (self.position.y < self.limits.y || vx != 0.0 || vy != 0.0)
-        {
+        if self.gravity && self.perch.is_none() {
+            self.launch(now, vx, vy);
+        }
+    }
+
+    fn launch(&mut self, now: Instant, vx: f64, vy: f64) {
+        if self.drag.is_none() && (self.position.y < self.limits.y || vx != 0.0 || vy != 0.0) {
             if vx != 0.0 {
                 self.facing_left = vx < 0.0;
             }
@@ -233,8 +272,18 @@ impl Movement {
                 flight.bounces += 1;
             }
 
+            let previous_y = flight.y;
             flight.y += (flight.vy + 0.5 * GRAVITY * dt) * dt;
             flight.vy += GRAVITY * dt;
+            if let Some(edge) = self.ledge
+                && previous_y < f64::from(edge.y)
+                && flight.y >= f64::from(edge.y)
+                && (edge.left..=edge.right).contains(&(flight.x.round() as i32))
+            {
+                self.position.x = flight.x.round() as i32;
+                self.sit(edge);
+                return;
+            }
             if bottom == 0.0 {
                 flight.y = 0.0;
                 flight.vy = 0.0;
@@ -274,14 +323,52 @@ impl Movement {
         }
     }
 
+    fn sit(&mut self, edge: Ledge) {
+        self.flight = None;
+        self.position.y = edge.y;
+        self.perch = Some(Perch::Sitting {
+            offset: self.position.x - edge.left,
+        });
+    }
+
+    fn update_perch(&mut self, edge: Option<Ledge>, changed_window: bool, now: Instant) {
+        self.ledge = edge;
+        let Some(perch) = &self.perch else { return };
+        let Some(edge) = edge.filter(|_| !changed_window) else {
+            self.perch = None;
+            self.launch(now, 0.0, 0.0);
+            return;
+        };
+        match *perch {
+            Perch::Climbing => {
+                self.position.x = edge.climb_x(self.walking_right, self.position.y, self.limits.x);
+            }
+            Perch::Sitting { offset } => {
+                self.position.x = (edge.left + offset).min(edge.right);
+                self.position.y = edge.y;
+            }
+        }
+    }
+
     fn can_walk(&self) -> bool {
         self.drag.is_none()
             && self.flight.is_none()
+            && self.perch.is_none()
             && self.position.y == self.limits.y
             && self.limits.x > 0
     }
 
     fn walk(&mut self) {
+        if matches!(self.perch, Some(Perch::Climbing))
+            && let Some(edge) = self.ledge
+        {
+            self.position.y = (self.position.y - 5).max(edge.y);
+            self.position.x = edge.climb_x(self.walking_right, self.position.y, self.limits.x);
+            if self.position.y == edge.y {
+                self.sit(edge);
+            }
+            return;
+        }
         if !self.can_walk() {
             return;
         }
@@ -296,13 +383,26 @@ impl Movement {
             -WALK_STEP
         };
         self.facing_left = step < 0;
-        self.position.x = (self.position.x + step).clamp(0, self.limits.x);
+        let next = (self.position.x + step).clamp(0, self.limits.x);
+        if let Some(edge) = self.ledge {
+            let side = edge.climb_x(self.walking_right, self.position.y, self.limits.x);
+            if self.position.x != side
+                && (next.min(self.position.x)..=next.max(self.position.x)).contains(&side)
+            {
+                self.position.x = side;
+                self.perch = Some(Perch::Climbing);
+                return;
+            }
+        }
+        self.position.x = next;
     }
 }
 
 #[derive(Default)]
 struct State {
     size: Option<(u32, u32)>,
+    output: Option<wl_output::WlOutput>,
+    window: Option<windows::Window>,
     movement: Movement,
     closed: bool,
     pointer: Option<wl_pointer::WlPointer>,
@@ -330,6 +430,8 @@ impl State {
             PET
         } else if self.paused_reaction(now) || self.movement.impact.dizzy(now).is_some() {
             IDLE
+        } else if matches!(self.movement.perch, Some(Perch::Climbing)) {
+            CLIMB
         } else if playing {
             DANCE
         } else if self
@@ -337,6 +439,8 @@ impl State {
             .is_some_and(|last| now.duration_since(last) >= SLEEP_AFTER)
         {
             SLEEP
+        } else if self.movement.perch.is_some() {
+            SIT
         } else if self.movement.can_walk() {
             WALK
         } else {
@@ -369,12 +473,37 @@ delegate_noop!(State: ignore wayland_client::protocol::wl_region::WlRegion);
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
     fn event(
         _: &mut Self,
-        _: &wl_registry::WlRegistry,
-        _: wl_registry::Event,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
         _: &GlobalListContents,
+        _: &Connection,
+        queue: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global {
+            name,
+            interface,
+            version,
+        } = event
+            && interface == "wl_output"
+            && version >= 4
+        {
+            registry.bind::<wl_output::WlOutput, _, _>(name, 4, queue, OnceLock::<String>::new());
+        }
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, OnceLock<String>> for State {
+    fn event(
+        _: &mut Self,
+        _: &wl_output::WlOutput,
+        event: wl_output::Event,
+        name: &OnceLock<String>,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if let wl_output::Event::Name { name: output } = event {
+            let _ = name.set(output);
+        }
     }
 }
 
@@ -387,8 +516,15 @@ impl Dispatch<wl_surface::WlSurface, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_surface::Event::PreferredBufferScale { factor } = event {
-            state.integer_scale = factor.max(1) as u32;
+        match event {
+            wl_surface::Event::PreferredBufferScale { factor } => {
+                state.integer_scale = factor.max(1) as u32
+            }
+            wl_surface::Event::Enter { output } => state.output = Some(output),
+            wl_surface::Event::Leave { output } if state.output.as_ref() == Some(&output) => {
+                state.output = None
+            }
+            _ => {}
         }
     }
 }
@@ -985,6 +1121,77 @@ mod tests {
     }
 
     #[test]
+    fn climbs_sits_follows_and_leaves_the_window() {
+        let now = Instant::now();
+        let mut dog = Movement::default();
+        dog.resize(800, 600, true);
+        let edge = Ledge {
+            left: 100,
+            right: 350,
+            y: 120,
+        };
+        dog.update_perch(Some(edge), false, now);
+        for _ in 0..200 {
+            dog.walk();
+        }
+        assert!(matches!(dog.perch, Some(Perch::Sitting { .. })));
+        assert_eq!((dog.position.x, dog.position.y), (350, 120));
+        let moved = Ledge {
+            left: 130,
+            right: 320,
+            y: 90,
+        };
+        dog.update_perch(Some(moved), false, now);
+        assert_eq!((dog.position.x, dog.position.y), (320, 90));
+        let later = now + Duration::from_secs(120);
+        dog.update_perch(Some(moved), false, later);
+        assert!(matches!(dog.perch, Some(Perch::Sitting { .. })));
+        assert!(dog.flight.is_none());
+        dog.update_perch(None, true, later);
+        assert!(dog.perch.is_none() && dog.flight.is_some());
+        assert!(!dog.gravity);
+        assert!(!sprites::bundled()[SIT].is_empty());
+    }
+
+    #[test]
+    fn window_drop_and_drag_interrupt_climbing() {
+        let now = Instant::now();
+        let mut dog = Movement::default();
+        dog.resize(800, 600, true);
+        let edge = Ledge {
+            left: 100,
+            right: 350,
+            y: 120,
+        };
+        dog.update_perch(Some(edge), false, now);
+        dog.position.x = edge.right + BOX as i32 + WALK_STEP;
+        dog.walk();
+        dog.walk();
+        assert!(matches!(dog.perch, Some(Perch::Climbing)));
+        let mut state = State {
+            movement: dog,
+            ..State::default()
+        };
+        assert_eq!(state.animation(now, true), CLIMB);
+        let mut dog = state.movement;
+        dog.press(0);
+        dog.motion(50, -150.0, -330.0);
+        dog.release(200, now);
+        assert!(matches!(dog.perch, Some(Perch::Sitting { .. })));
+        dog.update_perch(None, true, now);
+        assert!(dog.flight.is_some());
+        dog.flight = None;
+        dog.position.y = 90;
+        dog.update_perch(Some(edge), false, now);
+        dog.set_gravity(true, now);
+        for tick in 1..=4 {
+            dog.update_flight(now + Duration::from_millis(tick * 100));
+        }
+        assert_eq!(dog.position.y, edge.y);
+        assert!(dog.perch.is_some() && dog.flight.is_none());
+    }
+
+    #[test]
     fn long_bubble_scrolls_and_clips_text() {
         let title = "Zażółć gęślą jaźń — długi tytuł do przewinięcia";
         let mut start = vec![[0; 4]; WIDTH * HEIGHT];
@@ -1040,6 +1247,16 @@ fn run(
         .map_err(|error| format!("cannot connect to Wayland: {error}"))?;
     let (globals, mut events) = registry_queue_init::<State>(&connection)?;
     let queue = events.handle();
+    for global in globals.contents().clone_list() {
+        if global.interface == "wl_output" && global.version >= 4 {
+            globals.registry().bind::<wl_output::WlOutput, _, _>(
+                global.name,
+                4,
+                &queue,
+                OnceLock::<String>::new(),
+            );
+        }
+    }
     let shell: zwlr_layer_shell_v1::ZwlrLayerShellV1 = globals.bind(&queue, 1..=4, ())
         .map_err(|_| "Wayland layer shell unavailable. Run dog-companion in a Plasma Wayland session with layer-shell support.")?;
     let compositor: wl_compositor::WlCompositor = globals.bind(&queue, 3..=6, ())?;
@@ -1114,6 +1331,7 @@ fn run(
     };
     let (tray_updates, tray_actions) = tray::start(checks(&settings));
     let mut dialog = SettingsDialog::default();
+    let tracker = windows::Tracker::start()?;
     let playback_updates = monitor::start_player_poll();
     let mut playback = monitor::Playback::default();
     let mut last_track = None;
@@ -1194,6 +1412,19 @@ fn run(
             settings = updated;
         }
         let now = Instant::now();
+        let mut changed_window = false;
+        if let Some(window) = tracker.latest() {
+            changed_window = state.window.as_ref().map(|w| &w.id) != window.as_ref().map(|w| &w.id);
+            state.window = window;
+        }
+        let edge = state.window.as_ref().and_then(|window| {
+            let name = state.output.as_ref()?.data::<OnceLock<String>>()?.get()?;
+            if name != &window.output {
+                return None;
+            }
+            window.ledge(state.movement.limits)
+        });
+        state.movement.update_perch(edge, changed_window, now);
         state.movement.update_flight(now);
         for update in playback_updates.try_iter() {
             if update.playing || playback.playing {
@@ -1251,12 +1482,17 @@ fn run(
             if parent_size != state.size {
                 surface.resize_parent(width, height, &queue)?;
                 parent_size = state.size;
-            } else if animation == WALK
+            } else if matches!(animation, WALK | CLIMB)
                 && now >= walk_at
-                && drawn_position == Some(state.movement.position)
+                && (animation == CLIMB || drawn_position == Some(state.movement.position))
             {
                 state.movement.walk();
-                walk_at = now + WALK_TICK;
+                walk_at = now
+                    + if animation == CLIMB {
+                        MOTION_TICK
+                    } else {
+                        WALK_TICK
+                    };
             }
             let settle = drawn_position.is_some()
                 && (landed
@@ -1273,6 +1509,7 @@ fn run(
                 Some(Reaction::Wake) if elapsed >= Duration::from_millis(320) => (PET, FRAME_TIME),
                 Some(Reaction::Wag | Reaction::Wiggle | Reaction::Bark(_)) => (PET, FRAME_TIME / 2),
                 Some(_) => (IDLE, FRAME_TIME),
+                None if animation == CLIMB => (CLIMB, WALK_TICK),
                 None => (animation, FRAME_TIME),
             };
             let frame = (elapsed.as_millis() / frame_time.as_millis()) as usize;
@@ -1381,7 +1618,8 @@ fn run(
             state.buffers_in_flight += 1;
             drawn_position = Some(state.movement.position);
             draw_at = now
-                + if click.is_some()
+                + if animation == CLIMB
+                    || click.is_some()
                     || music.is_some()
                     || flying
                     || pose.dizzy.is_some()
@@ -1406,7 +1644,10 @@ fn run(
             Err(error) => return Err(error.into()),
         };
         if let Some(guard) = events.prepare_read() {
-            let mut fds = [PollFd::new(&connection, flush_events)];
+            let mut fds = [
+                PollFd::new(&connection, flush_events),
+                PollFd::new(&*tracker.wake, PollFlags::IN),
+            ];
             let wake = if state.size.is_some() && state.buffers_in_flight < 3 {
                 sample_at.min(draw_at)
             } else {
