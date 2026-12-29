@@ -1,6 +1,8 @@
 > [!WARNING]
 > # 100% vibecoded and made for fun
 > This is a hobby project built with AI assistance. Expect bugs and rough edges.
+>
+> **Supported environment:** KDE Plasma on Wayland only. Other desktop environments and display sessions are untested.
 
 # Dog Companion
 
